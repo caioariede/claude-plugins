@@ -3,7 +3,7 @@ name: ws-next
 description: Use when unsure which ws-* command or which unit to act on next in a workstream — after finishing a unit, when a PR merges, or any "what now?" moment across units. Lists every unit that can move right now and marks one as the default; it does not do the work (that's ws-resume).
 argument-hint: "[ws-id]"
 metadata:
-  version: "0.24.1"
+  version: "0.24.2"
   author: Caio Ariede
 compatibility: requires python3 and the active forge CLI (gh by default) on PATH
 ---
@@ -80,4 +80,4 @@ Declining at any proposal step — dismissing the picker — leaves the store un
 
 **Settle the unit.** Two or more moves, or one move with propose options → ask which one moves: the top three moves in script order, labelled by slug with `<verb>: <why>`, the first marked default; then the **Propose from …** options, never default. Moves past the third are picked by naming the unit. One move and no propose options → skip the question. Picking runs nothing; a dismissal prints the default move's resolved command and stops. A **Propose from …** pick goes to the candidate picker for that lane.
 
-**Fire the hook.** Fire `hook-ws-next-after` (SPEC §Flavor hooks) with `<unit>`, `<branch>` and `<command>` from the move's line (`<branch>` is unfillable without `branch=`); run the chosen instruction per SPEC §Next-step chaining. No active flavor defines it → offer "not now / run here", Not now first. Whatever the outcome, end by printing the picked unit's resolved command, naming the unit, so it can run in another session.
+**Fire the hook.** Fire `hook-ws-next-after` (SPEC §Flavor hooks) with `<unit>`, `<branch>` and `<command>` from the move's line (`<branch>` is unfillable without `branch=`); run the chosen instruction per SPEC §Next-step chaining. No active flavor defines it → offer "not now / run here", Not now first. Whatever the outcome, end by printing the picked unit's resolved command, naming the unit. Only a move with `branch=` is framed as runnable in another session; a `start` move runs here, and `ws-start` offers the window once the worktree exists.
