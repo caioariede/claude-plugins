@@ -739,7 +739,7 @@ $ /ws-automode --max-new-units 3 "execute plans with the go skill"</pre>
 - &lt;ts&gt;  note  automode parked: &lt;reason&gt;</pre>
 <p>Parked units and the <code>--max-new-units</code> count (default 8) are read relative to the run's start time, so a later <code>/ws-automode</code> retries parked units and gets a fresh cap. Units you finish by hand never carry <code>automode=on</code>, so automode never ships them. A shipped unit that gets new follow-ups is pushed again when automode finishes it.</p>
 <h3>The report</h3>
-<p>When nothing can move, the run lists what shipped (with base and PR link), what is parked and why, what is blocked, what is waiting on a merge, and what was not started: held-back candidates, units in another repo, or scope left over by the cap.</p>
+<p>When nothing can move, the run lists what shipped (with base and PR link), what is parked and why, what is blocked, what is waiting on a merge, and what was not started: held-back candidates, units in another repo, or a note that the new-unit cap was reached.</p>
 <aside class="note note-warn"><b>Gotcha.</b> One run per workstream at a time: the store has no lock. Automode acts only on units in the repo you run it from. Linters, git hooks and commit signing are never bypassed, so a signing key that needs a touch will stall the run or park units at their first commit in an unattended run.</aside>
 </section>
 

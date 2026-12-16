@@ -77,7 +77,7 @@ Material: the `Proposable:`, `Covered:`, `Design:`, `ActiveFocus:`, `FocusQueue:
 
 ## Auto policy
 
-Per unit, follow `ws-resume` steps 1-4 unchanged, except step 3's override confirmation (unmet needs leave the unit) (resolve, prepare, blocked-awareness guard, `phase.py <unit> --emit-gate` without `--headless`). Unmet needs at the blocked-awareness guard: leave the unit and return to the loop, without parking and without the override confirmation. Then:
+Per unit, follow `ws-resume` steps 1-4 (resolve, prepare, blocked-awareness guard, `phase.py <unit> --emit-gate` without `--headless`), with one change: unmet needs at the blocked-awareness guard never ask for an override; leave the unit and return to the loop, without parking. Then:
 
 - First time: `python3 <this-skill-dir>/scripts/mark.py <ws-id>:<slug> on`.
 - **Prepare additions:** uncommitted changes in the worktree are in-progress work; hand them to the execute subagent, never stash, reset or discard. Verification failing before automode changed anything in the unit (no task checked since `on`, clean worktree): park (`broken baseline`).
@@ -115,9 +115,9 @@ From `units/<slug>/critic.md`:
 - Blocking findings outside the charter: `ws-backlog "<finding>" --defer --to <ws-id>:<slug>`.
 - Minor notes: leave in `critic.md`; list in the report.
 
-Rounds = `critic=done` decision lines since `<since>`. After the second, a `verdict=NOT_READY` parks the unit (`critic not ready`). A `verdict=NOT_READY` with no finding inside the charter parks the unit at once (`critic not ready`): nothing would return it to `loop`.
+Rounds = `critic=done` decision lines plus `note automode critic round` lines, both since `<since>`. After the second, a `verdict=NOT_READY` parks the unit (`critic not ready`). A `verdict=NOT_READY` with no finding inside the charter parks the unit at once (`critic not ready`): nothing would return it to `loop`.
 
-**Ship gate.** Never ship a unit whose latest `critic=done` line says `verdict=NOT_READY`. On a re-run the critic phase may read as done for the unchanged digest. Only when the latest `critic=done` line is older than `<since>`, treat the stored `critic.md` as a new round (file findings while rounds remain, else park; a NOT_READY with no in-charter finding parks at once). That round counts toward the two-round limit, though no new `critic=done` line is written for it. A NOT_READY line at or after `<since>` is never re-read as a new round.
+**Ship gate.** Never ship a unit whose latest `critic=done` line says `verdict=NOT_READY`. On a re-run the critic phase may read as done for the unchanged digest. Only when the latest `critic=done` line is older than `<since>`, treat the stored `critic.md` as a new round (file findings while rounds remain, else park; a NOT_READY with no in-charter finding parks at once). Record that round with `python3 <this-skill-dir>/scripts/mark.py <ws-id>:<slug> critic-round` before filing its findings, so it counts toward the two-round limit across a compaction. A NOT_READY line at or after `<since>` is never re-read as a new round.
 
 ## Ship
 
@@ -128,11 +128,11 @@ For a code-complete unit with no pending phase, no `automode=shipped` (or a Resh
 3. Run the active `spec-driven-development` flavor's `ship` op non-interactively, or what the custom instructions say instead. The result (PR or not, draft or ready) is the op's business. A PR's base is the unit's recorded base.
 4. `python3 <this-skill-dir>/scripts/mark.py <ws-id>:<slug> shipped` (idempotent: one line per unit).
 
-**Reship.** A unit with `automode=shipped` that reaches `done` with commits not on its upstream (`git -C <worktree> rev-list --count @{u}..HEAD` above 0, e.g. after a follow-up added in PR review) runs the Ship steps again. Accepted gap: if a run dies between the fix commit and that push, the next run reads the unit as shipped and done and does not surface it; `ws-resume` on it, or a manual push, completes it.
+**Reship.** A unit with `automode=shipped` that reaches `done` with commits not on its upstream (`git -C <worktree> rev-list --count @{u}..HEAD` above 0, e.g. after a follow-up added in PR review) runs the Ship steps again. A branch with no upstream (the ship op kept it local) has nothing to compare against: skip Reship. Accepted gap: if a run dies between the fix commit and that push, the next run reads the unit as shipped and done and does not surface it; `ws-resume` on it, or a manual push, completes it.
 
 ## Parking
 
-`python3 <this-skill-dir>/scripts/mark.py <ws-id>:<slug> parked <reason>`. Reasons: restack conflict, `broken baseline`, `verification failing`, `no progress` (including a phase-clearing action that left its phase unchanged), `replan twice`, `prewalk config missing`, `critic not ready`, the text of a `refused ...` output from `confirm_plan.py`, a subagent's `needs-answer` or failure text. `auto_next.py` then skips the unit and everything stacked on or needing it for this run. A later `/ws-automode` retries it.
+`python3 <this-skill-dir>/scripts/mark.py <ws-id>:<slug> parked <reason>` (whitespace in the reason collapses to one line). Reasons: restack conflict, `broken baseline`, `verification failing`, `no progress` (including a phase-clearing action that left its phase unchanged), `replan twice`, `prewalk config missing`, `critic not ready`, the text of a `refused ...` output from `confirm_plan.py`, a subagent's `needs-answer` or failure text. `auto_next.py` then skips the unit and everything stacked on or needing it for this run. A later `/ws-automode` retries it.
 
 ## Safety rules
 
