@@ -163,6 +163,76 @@ class TestDecide(unittest.TestCase):
         self.assertEqual(step.kind, "idle")
         self.assertEqual(step.other_repo, ["a"])
 
+    def test_waiting_open_pr_shipped_and_merged(self):
+        open_pr = unit("a", total=1, done=1,
+                       pr_obj=pr(1, base="main"))
+        no_pr = unit("b", total=1, done=1, log=[on(), shipped()])
+        merged = unit("c", total=1, done=1,
+                      pr_obj=pr(2, "MERGED", base="main"))
+        step = decide(mkws([open_pr, no_pr, merged]))
+        self.assertEqual(step.waiting, ["a  pr=#1", "b"])
+
+    def test_waiting_ignores_other_repo(self):
+        a = unit("a", total=1, done=1, repo="x/y",
+                 pr_obj=pr(1, base="main"))
+        self.assertEqual(decide(mkws([a])).waiting, [])
+
+    def test_bases_listed_and_excluded(self):
+        open_pr = unit("a", total=1, done=1,
+                       pr_obj=pr(1, base="main"))
+        no_pr = unit("b", total=1, done=1)
+        merged = unit("c", total=1, done=1,
+                      pr_obj=pr(2, "MERGED", base="main"))
+        park = unit("d", total=1, done=1, log=[parked()])
+        building = unit("e", total=2, done=1)
+        other = unit("f", total=1, done=1, repo="x/y")
+        step = decide(mkws([open_pr, no_pr, merged, park, building,
+                            other]))
+        self.assertEqual([b.slug for b in step.bases], ["a", "b"])
+
+    def test_bases_stacked_on_listed_unit(self):
+        a = unit("a", total=1, done=1, pr_obj=pr(1, base="main"))
+        b = unit("b", total=1, done=1, base="a",
+                 pr_obj=pr(2, base="a"))
+        step = decide(mkws([a, b]))
+        self.assertEqual(step.bases,
+                         [A.Base("a", "a", None),
+                          A.Base("b", "b", "a")])
+
+    def test_bases_stacked_on_unlisted_unit_is_none(self):
+        a = unit("a", total=2, done=1)
+        b = unit("b", total=1, done=1, base="a",
+                 pr_obj=pr(2, base="a"))
+        step = decide(mkws([a, b]))
+        self.assertEqual(step.bases, [A.Base("b", "b", None)])
+
+    def test_no_finish_when_parked(self):
+        a = unit("a", total=1, done=1, log=[on(), parked()])
+        self.assertEqual(decide(mkws([a])).kind, "idle")
+
+    def test_no_restack_when_parked(self):
+        a = unit("a", total=2, done=1, pr_obj=pr(1, base="main"),
+                 base="feat-x", log=[parked()])
+        self.assertEqual(decide(mkws([a])).kind, "idle")
+
+    def test_dependents_resolved_by_branch(self):
+        a = unit("a", total=2, done=0, log=[parked()])
+        a.branch = "a-2"
+        b = unit("b", total=2, done=0, base="a-2")
+        ws = mkws([a, b])
+        self.assertEqual(A.skipped_closure(ws, {"a"}), {"a", "b"})
+        self.assertEqual(decide(ws).kind, "idle")
+
+    def test_need_on_parked_followup_skipped(self):
+        a = unit("a", total=2, done=0, log=[parked()])
+        b = unit("b", total=2, done=0)
+        b.needs = [S.Need("N1", "a:F1")]
+        c = unit("c", total=2, done=0)
+        c.needs = [S.Need("N1", "2026-01-01-demo:a:F1")]
+        ws = mkws([a, b, c])
+        self.assertEqual(A.skipped_closure(ws, {"a"}),
+                         {"a", "b", "c"})
+
     def test_idle_when_nothing(self):
         self.assertEqual(decide(mkws()).kind, "idle")
 

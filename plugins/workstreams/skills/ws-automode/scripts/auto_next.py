@@ -15,6 +15,7 @@ workstream cannot be resolved or the arguments are bad.
 from __future__ import annotations
 
 import dataclasses
+import re
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -93,10 +94,12 @@ def started_since(ws: S.Workstream, since: datetime) -> List[str]:
 
 
 def _slug_for(target: str, by_branch: Dict[str, S.Unit]) -> str:
-    # A base may be recorded as a branch or as a unit id.
+    # A base may be recorded as a branch or as a unit id; a
+    # follow-up target `<unit>:F<n>` names its owning unit.
     if target in by_branch:
         return by_branch[target].slug
-    return target.split(":")[-1]
+    m = re.match(r"^(.*):F\d+$", target)
+    return S._slug_of(m.group(1) if m else target)
 
 
 def _dep_slugs(u: S.Unit, ws: S.Workstream,
