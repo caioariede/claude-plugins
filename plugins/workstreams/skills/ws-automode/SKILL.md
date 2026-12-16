@@ -54,11 +54,13 @@ Act on the first line, then print `[automode] <unit>: <phase> -> <result>`:
 | `move <unit> restack` | `ws-restack <unit>`. Conflict: `git -C <worktree> rebase --abort`, then park. |
 | `move <unit> resume` | Advance the unit (Auto policy). |
 | `move <unit> finish` | Advance the unit (Auto policy) from its pending phase, then Ship. |
-| `start <slug>` | `ws-start <ws-id> "<What: text>" --slug <slug>`. No `hook-ws-start-after`, no window. If `ws-start` fails or would ask (e.g. existing slug): end the run and report it. |
+| `start <slug>` | `ws-start <ws-id> "<what>" --slug <slug>` (`<what>` = the text after `What: `). No `hook-ws-start-after`, no window. If `ws-start` fails or would ask (e.g. existing slug): end the run and report it. |
 | `propose` | Propose a unit (below). None startable: end the run. |
 | `idle` | End the run. |
 
-**No-progress guard.** Progress state = `phase.py <unit>`'s token, the count of `- [x]` lines in the unit's `progress.md`, the line count of its `log.md`, the worktree state (`git -C <worktree> rev-parse HEAD` plus `git -C <worktree> status --porcelain`), and the plan file's content hash (`shasum -a 256 <plan-path>`, when a `plan` line exists). Record it around every `move` and after every step inside a unit (each Auto policy action). All of it unchanged after: park the unit (`no progress`). A move that ends at the blocked-awareness guard (unmet needs) is exempt: the unit is left, not parked.
+**No-progress guard.** Progress state = `phase.py <unit>`'s token, the count of `- [x]` lines in the unit's `progress.md`, the line count of its `log.md`, the worktree state (`git -C <worktree> rev-parse HEAD` plus `git -C <worktree> status --porcelain`), and the plan file's content hash (`git hash-object <plan-path>`, when a `plan` line exists). Record it around every `move` and after every step inside a unit (each Auto policy action). All of it unchanged after: park the unit (`no progress`). A move that ends at the blocked-awareness guard (unmet needs) is exempt: the unit is left, not parked.
+
+**Phase-clearing guard.** Some actions always append a log line (`ws-critic`, `ws-prewalk`), so the guard above sees progress even when their phase never clears. After an action whose job is to clear its phase (`plan`, `prewalk`, `plan-pause`, `critic`), an unchanged `phase.py` token parks the unit (`no progress`), whatever else changed. The first prewalk replan is the exception: it revises the plan and reruns prewalk.
 
 All state lives in the store. After a compaction or interruption, re-derive `<ws-id>` and keep the original `<since>` if known; a new `<since>` only restarts the per-run counters.
 
@@ -75,7 +77,7 @@ Material: the `Proposable:`, `Covered:`, `Design:`, `ActiveFocus:`, `FocusQueue:
 
 ## Auto policy
 
-Per unit, follow `ws-resume` steps 1-4 unchanged (resolve, prepare, blocked-awareness guard, `phase.py <unit> --emit-gate` without `--headless`). Unmet needs at the blocked-awareness guard: leave the unit and return to the loop, without parking and without the override confirmation. Then:
+Per unit, follow `ws-resume` steps 1-4 unchanged, except step 3's override confirmation (unmet needs leave the unit) (resolve, prepare, blocked-awareness guard, `phase.py <unit> --emit-gate` without `--headless`). Unmet needs at the blocked-awareness guard: leave the unit and return to the loop, without parking and without the override confirmation. Then:
 
 - First time: `python3 <this-skill-dir>/scripts/mark.py <ws-id>:<slug> on`.
 - **Prepare additions:** uncommitted changes in the worktree are in-progress work; hand them to the execute subagent, never stash, reset or discard. Verification failing before automode changed anything in the unit (no task checked since `on`, clean worktree): park (`broken baseline`).
@@ -86,12 +88,12 @@ Re-run `phase.py <unit> --emit-gate` after each step until `done` or park. Gates
 |-------|--------|
 | `plan` | Plan subagent (`--plan-model`): run the flavor `plan` op through plan save, stop before any execution handoff. Then append `plan <absolute-path>` to `log.md` when absent (SPEC §Plan path). |
 | `prewalk-config` | Park (`prewalk config missing`); preflight should have caught it. |
-| `prewalk` | Run `ws-prewalk` for the unit; skip its closing model-switch stop. On `replan recommended`: if no earlier `note prewalk: replan recommended` line since `<since>`, the plan subagent revises the plan with the stated reason; else park (`replan twice`). |
+| `prewalk` | Run `ws-prewalk` for the unit; skip its closing model-switch stop. On `replan recommended` (`ws-prewalk` writes the `note prewalk: replan recommended` line itself before this check): first such note since `<since>`: the plan subagent revises the plan with the stated reason and prewalk reruns; second: park (`replan twice`). |
 | `plan-pause` | `python3 <resume-dir>/scripts/confirm_plan.py <slug> --kind unit --reason automode --context spec-driven-development=inline`. Any `refused ...` output: park the unit with that text. |
 | `loop` | Execute subagent (`--exec-model`): work every unchecked task and follow-up under SPEC §File formats (External executors). |
 | `critic` | Run `ws-critic` for the unit, then Critic findings. |
 | `blocked` | Leave the unit; return to the loop. Not parked, no override confirmation. |
-| `done` | Ship gate, then Ship when `automode=shipped` is absent. Return to the loop. `chain_ws_next` does not run. |
+| `done` | Ship gate, then Ship when `automode=shipped` is absent, or when it is present and the worktree has commits not on its upstream (Reship). Return to the loop. `chain_ws_next` does not run. |
 
 ## Subagent brief
 
@@ -115,20 +117,22 @@ From `units/<slug>/critic.md`:
 
 Rounds = `critic=done` decision lines since `<since>`. After the second, a `verdict=NOT_READY` parks the unit (`critic not ready`). A `verdict=NOT_READY` with no finding inside the charter parks the unit at once (`critic not ready`): nothing would return it to `loop`.
 
-**Ship gate.** Never ship a unit whose latest `critic=done` line says `verdict=NOT_READY`. On a re-run the critic phase may read as done for the unchanged digest. Only when the latest `critic=done` line is older than `<since>`, treat the stored `critic.md` as a new round (file findings while rounds remain, else park; a NOT_READY with no in-charter finding parks at once). A NOT_READY line at or after `<since>` is never re-read as a new round.
+**Ship gate.** Never ship a unit whose latest `critic=done` line says `verdict=NOT_READY`. On a re-run the critic phase may read as done for the unchanged digest. Only when the latest `critic=done` line is older than `<since>`, treat the stored `critic.md` as a new round (file findings while rounds remain, else park; a NOT_READY with no in-charter finding parks at once). That round counts toward the two-round limit, though no new `critic=done` line is written for it. A NOT_READY line at or after `<since>` is never re-read as a new round.
 
 ## Ship
 
-For a code-complete unit with no pending phase, no `automode=shipped`, passing the ship gate:
+For a code-complete unit with no pending phase, no `automode=shipped` (or a Reship, below), passing the ship gate:
 
 1. Run verification. Failing: re-dispatch execute with the output (same two-attempt limit).
 2. If the execute subagent reported `shipped: yes`, skip to 4.
 3. Run the active `spec-driven-development` flavor's `ship` op non-interactively, or what the custom instructions say instead. The result (PR or not, draft or ready) is the op's business. A PR's base is the unit's recorded base.
-4. `python3 <this-skill-dir>/scripts/mark.py <ws-id>:<slug> shipped`.
+4. `python3 <this-skill-dir>/scripts/mark.py <ws-id>:<slug> shipped` (idempotent: one line per unit).
+
+**Reship.** A unit with `automode=shipped` that reaches `done` with commits not on its upstream (`git -C <worktree> rev-list --count @{u}..HEAD` above 0, e.g. after a follow-up added in PR review) runs the Ship steps again. Accepted gap: if a run dies between the fix commit and that push, the next run reads the unit as shipped and done and does not surface it; `ws-resume` on it, or a manual push, completes it.
 
 ## Parking
 
-`python3 <this-skill-dir>/scripts/mark.py <ws-id>:<slug> parked <reason>`. Reasons: restack conflict, `broken baseline`, `verification failing`, `no progress`, `replan twice`, `prewalk config missing`, `critic not ready`, the text of a `refused ...` output from `confirm_plan.py`, a subagent's `needs-answer` or failure text. `auto_next.py` then skips the unit and everything stacked on or needing it for this run. A later `/ws-automode` retries it.
+`python3 <this-skill-dir>/scripts/mark.py <ws-id>:<slug> parked <reason>`. Reasons: restack conflict, `broken baseline`, `verification failing`, `no progress` (including a phase-clearing action that left its phase unchanged), `replan twice`, `prewalk config missing`, `critic not ready`, the text of a `refused ...` output from `confirm_plan.py`, a subagent's `needs-answer` or failure text. `auto_next.py` then skips the unit and everything stacked on or needing it for this run. A later `/ws-automode` retries it.
 
 ## Safety rules
 
@@ -142,7 +146,7 @@ When the run ends, from the last `auto_next.py` output plus the run's own record
 - parked: slug, reason (`Parked:`);
 - blocked: slug, needs, including dropped/removed blockers (`Blocked:`); never `ws-block clear` them;
 - waiting: `Waiting:`;
-- not started: held-back candidates, `OtherRepo:` units, and `Cap: reached` with what was still proposable;
+- not started: held-back candidates, `OtherRepo:` units, and `Cap: reached`;
 - minor critic notes per unit;
 - an empty workstream (ended at once: no planned units, no design, no focus, no follow-ups): say to add a design or run `ws-start`.
 

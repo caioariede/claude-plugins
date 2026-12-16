@@ -42,7 +42,8 @@ When `phase.py` prints `--- GATE: ... ---`, relay it, run the gate
 <id>` (`phase.py --help`).
 
 **Automode caller:** when `ws-automode` drives the unit, steps
-1-4 run unchanged; each phase then resolves per `ws-automode`'s
+1-4 run unchanged, except step 3's override confirmation
+(unmet needs leave the unit); each phase then resolves per `ws-automode`'s
 Auto policy instead of the table below. No gate prompt, no hook
 prompt, no hard stop.
 

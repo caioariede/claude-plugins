@@ -689,7 +689,7 @@ $ /ws-config set worktree-management wmx</pre>
 
 <p><b>Focus</b> is steering, not execution. One outcome is active (<code>[&gt;]</code>) at a time; others queue (<code>[ ]</code>) in insertion order or sit in recent history (<code>[x]</code>, last three kept). When set, <code>ws-next</code> prefers design-sourced candidates that advance the active focus over non-blocking follow-ups, and <code>ws-board</code> prints a <code>Focus:</code> line above the status table. Nothing promotes or completes a focus line on its own — use <code>ws-focus activate</code> and <code>ws-focus done</code>.</p>
 
-<p><b>Planned units</b> are not a roadmap queue. They record stack and dependency fields so a later <code>ws-start</code> can pick them up with the right <code>base=</code> and <code>needs=</code>. A line disappears from "not started" once a ledger slug matches — no manual check-off.</p>
+<p><b>Planned units</b> are not a roadmap queue. They record stack and dependency fields so a later <code>ws-start</code> can pick them up with the right <code>base=</code> and <code>needs=</code>. A line disappears from "not started" once a ledger slug matches — no manual check-off. <code>ws-automode</code> does start planned units whose needs are met, before proposing new ones.</p>
 
 <p><b>Follow-ups</b> are concrete items, not north-star outcomes. Route in-unit when you'll fix it before merge; defer to the workstream backlog when it can wait. A follow-up unit (<code>claims=</code> on its ledger line) closes a batch without re-proposing them.</p>
 
@@ -729,7 +729,7 @@ $ /ws-automode --max-new-units 3 "execute plans with the go skill"</pre>
 <p>Plan and execute run in subagents. <code>--plan-model</code> and <code>--exec-model</code> are free text passed straight to them; leave them out to use the session's model. Anything else you type is passed to every phase, for example to name the skill that executes plans. How a unit ships, draft PR, ready PR or only a push, belongs to the flavor's <code>ship</code> op or to those instructions; automode has no opinion on it and never merges.</p>
 <h3>It never asks</h3>
 <p>Nothing in an automode run can ask you a question, and automode never answers one on a skill's behalf. A step that would ask takes its own default. A step that cannot finish without an answer <b>parks</b> its unit, and the run carries on with everything that does not depend on it.</p>
-<p>A unit is parked on a restack conflict (the rebase is aborted first), a broken baseline, verification still failing after two fix attempts, a step that changes nothing, a subagent that needs an answer, a second prewalk replan, or a critic still <code>NOT READY</code> after two reviews. Units stacked on or needing a parked unit wait too. Blocked units are never parked: they move again once their blocker is code-complete.</p>
+<p>A unit is parked on a restack conflict (the rebase is aborted first), a broken baseline, verification still failing after two fix attempts, a step or phase-clearing action that changes nothing, <code>confirm_plan.py</code> refusing, a subagent that fails or needs an answer, a second prewalk replan, missing prewalk config, or a critic <code>NOT READY</code> with no finding inside the charter (after one review) or still <code>NOT READY</code> after two reviews. Units stacked on or needing a parked unit wait too. Blocked units are never parked: they move again once their blocker is code-complete.</p>
 <h3>Critic under automode</h3>
 <p>Blocking findings inside the unit's charter become <code>F&lt;n&gt;</code> follow-ups and the unit goes back to work; findings outside it become <code>WF&lt;n&gt;</code> follow-ups for later units. Minor notes stay in <code>critic.md</code> and show up in the report. A unit whose latest verdict is <code>NOT READY</code> is never shipped.</p>
 <h3>State lives in the store</h3>
@@ -737,10 +737,10 @@ $ /ws-automode --max-new-units 3 "execute plans with the go skill"</pre>
 <pre class="diagram">- &lt;ts&gt;  decision  automode=on
 - &lt;ts&gt;  decision  automode=shipped
 - &lt;ts&gt;  note  automode parked: &lt;reason&gt;</pre>
-<p>Parked units and the <code>--max-new-units</code> count (default 8) are read relative to the run's start time, so a later <code>/ws-automode</code> retries parked units and gets a fresh cap. Units you finish by hand never carry <code>automode=on</code>, so automode never ships them.</p>
+<p>Parked units and the <code>--max-new-units</code> count (default 8) are read relative to the run's start time, so a later <code>/ws-automode</code> retries parked units and gets a fresh cap. Units you finish by hand never carry <code>automode=on</code>, so automode never ships them. A shipped unit that gets new follow-ups is pushed again when automode finishes it.</p>
 <h3>The report</h3>
 <p>When nothing can move, the run lists what shipped (with base and PR link), what is parked and why, what is blocked, what is waiting on a merge, and what was not started: held-back candidates, units in another repo, or scope left over by the cap.</p>
-<aside class="note note-warn"><b>Gotcha.</b> One run per workstream at a time: the store has no lock. Automode acts only on units in the repo you run it from. Linters, git hooks and commit signing are never bypassed, so a signing key that needs a touch will park units at their first commit in an unattended run.</aside>
+<aside class="note note-warn"><b>Gotcha.</b> One run per workstream at a time: the store has no lock. Automode acts only on units in the repo you run it from. Linters, git hooks and commit signing are never bypassed, so a signing key that needs a touch will stall the run or park units at their first commit in an unattended run.</aside>
 </section>
 
 <section id="flavors"><h2>Flavors</h2>

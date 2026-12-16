@@ -434,5 +434,5 @@ When `stop: true`, hard stop after the action.
 Under `ws-automode`, gates are relayed as a line and resolved by
 its Auto policy: `await_plan_confirm` confirms with
 `--reason automode`, `run_prewalk` / `run_critic` run without
-their closing stop, and `chain_ws_next` returns to the automode
-loop.
+their closing stop, and `chain_ws_next` is skipped; control
+returns to the automode loop.
