@@ -1,0 +1,171 @@
+"""Tests for ws-automode step selection (auto_next.py)."""
+import sys
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT / "skills" / "ws" / "scripts"))
+sys.path.insert(0, str(ROOT / "skills" / "ws-automode" / "scripts"))
+
+import ws_store as S  # noqa: E402
+import auto_next as A  # noqa: E402
+from test_ws_board import mkws, pr  # noqa: E402
+
+SINCE = datetime(2026, 12, 16, tzinfo=timezone.utc)
+AFTER = "2026-12-16T10:00:00Z"
+BEFORE = "2026-12-01T00:00:00Z"
+
+
+def unit(slug, *, done=0, total=0, pr_obj=None, repo="o/r", log=None,
+         base="main"):
+    u = S.Unit(slug=slug, branch=slug, repo=repo)
+    u.tasks_done, u.tasks_total = done, total
+    u.pr = pr_obj
+    u.log = [(BEFORE, "created", f"base={base}")] + list(log or [])
+    return u
+
+
+def on(ts=AFTER):
+    return (ts, "decision", A.ON)
+
+
+def shipped(ts=AFTER):
+    return (ts, "decision", A.SHIPPED)
+
+
+def parked(reason="restack conflict", ts=AFTER):
+    return (ts, "note", f"{A.PARKED_PREFIX}: {reason}")
+
+
+def decide(ws, phases=None, max_new=8):
+    phases = phases or {}
+    return A.decide(ws, since=SINCE, repo="o/r", max_new=max_new,
+                    phase_for=lambda u: phases.get(u.slug, "done"))
+
+
+class TestHelpers(unittest.TestCase):
+    def test_parse_ts_both_formats(self):
+        self.assertEqual(A.parse_ts("2026-12-16T10:00:00Z").hour, 10)
+        self.assertEqual(A.parse_ts("2026-12-16T10:00Z").hour, 10)
+        self.assertIsNone(A.parse_ts("yesterday"))
+
+    def test_parked_reason_only_since(self):
+        self.assertEqual(
+            A.parked_reason(unit("a", log=[parked("boom")]), SINCE), "boom")
+        self.assertIsNone(
+            A.parked_reason(unit("a", log=[parked(ts=BEFORE)]), SINCE))
+
+    def test_started_since_counts_created_after(self):
+        old = unit("old")
+        new = unit("new", log=[(AFTER, "created", "base=main")])
+        self.assertEqual(A.started_since(mkws([old, new]), SINCE), ["new"])
+
+    def test_skipped_closure_follows_stack_and_needs(self):
+        a = unit("a")
+        b = unit("b", base="a")
+        c = unit("c")
+        c.needs = [S.Need("N1", "b")]
+        d = unit("d")
+        ws = mkws([a, b, c, d])
+        self.assertEqual(A.skipped_closure(ws, {"a"}), {"a", "b", "c"})
+
+
+class TestDecide(unittest.TestCase):
+    def test_restack_first(self):
+        drift = unit("a", total=2, done=1, pr_obj=pr(1, base="main"),
+                     base="feat-x")
+        build = unit("b", total=2, done=0)
+        step = decide(mkws([drift, build]))
+        self.assertEqual((step.kind, step.unit, step.rule),
+                         ("move", "a", "restack"))
+
+    def test_finish_when_not_shipped(self):
+        a = unit("a", total=1, done=1, log=[on()])
+        b = unit("b", total=2, done=0)
+        step = decide(mkws([a, b]))
+        self.assertEqual((step.kind, step.unit, step.rule),
+                         ("move", "a", "finish"))
+
+    def test_finish_when_extension_pending(self):
+        a = unit("a", total=1, done=1, log=[on(), shipped()])
+        step = decide(mkws([a]), phases={"a": "critic"})
+        self.assertEqual((step.unit, step.rule), ("a", "finish"))
+
+    def test_no_finish_when_shipped_and_done(self):
+        a = unit("a", total=1, done=1, log=[on(), shipped()])
+        self.assertEqual(decide(mkws([a])).kind, "idle")
+
+    def test_no_finish_without_automode_on(self):
+        a = unit("a", total=1, done=1)
+        self.assertEqual(decide(mkws([a])).kind, "idle")
+
+    def test_no_finish_when_merged_and_done(self):
+        a = unit("a", total=1, done=1, pr_obj=pr(1, "MERGED"), log=[on()])
+        self.assertEqual(decide(mkws([a])).kind, "idle")
+
+    def test_resume_building_unit(self):
+        a = unit("a", total=2, done=1)
+        step = decide(mkws([a]), phases={"a": "loop"})
+        self.assertEqual((step.kind, step.unit, step.rule),
+                         ("move", "a", "resume"))
+
+    def test_parked_and_dependents_skipped(self):
+        a = unit("a", total=2, done=0, log=[parked()])
+        b = unit("b", total=2, done=0, base="a")
+        step = decide(mkws([a, b]))
+        self.assertEqual(step.kind, "idle")
+        self.assertEqual(step.parked, [("a", "restack conflict")])
+
+    def test_stale_parked_note_does_not_park(self):
+        a = unit("a", total=2, done=0, log=[parked(ts=BEFORE)])
+        self.assertEqual(decide(mkws([a])).unit, "a")
+
+    def test_start_planned_with_needs_met(self):
+        p = S.PlannedUnit(slug="p", base="main", what="do p")
+        step = decide(mkws(planned=[p]))
+        self.assertEqual((step.kind, step.unit, step.what),
+                         ("start", "p", "do p"))
+
+    def test_planned_with_unmet_need_not_started(self):
+        a = unit("a", total=2, done=0, log=[parked()])
+        p = S.PlannedUnit(slug="p", base="main", needs=["a"], what="x")
+        self.assertEqual(decide(mkws([a], planned=[p])).kind, "idle")
+
+    def test_planned_on_parked_base_not_started(self):
+        a = unit("a", total=1, done=1, log=[parked()])
+        p = S.PlannedUnit(slug="p", base="a", what="x")
+        self.assertEqual(decide(mkws([a], planned=[p])).kind, "idle")
+
+    def test_propose_from_design(self):
+        step = decide(mkws(design="~/specs/x-design.md"))
+        self.assertEqual(step.kind, "propose")
+
+    def test_cap_suppresses_start_and_propose_not_moves(self):
+        new = unit("n", total=2, done=0,
+                   log=[(AFTER, "created", "base=main")])
+        p = S.PlannedUnit(slug="p", base="main", what="x")
+        ws = mkws([new], planned=[p], design="~/specs/x-design.md")
+        step = decide(ws, max_new=1)
+        self.assertEqual((step.kind, step.unit), ("move", "n"))
+        self.assertTrue(step.cap_reached)
+        new.tasks_done = 2
+        self.assertEqual(decide(ws, max_new=1).kind, "idle")
+
+    def test_spike_moves_ignored(self):
+        self.assertEqual(decide(mkws(spikes=[S.Spike(slug="s")])).kind,
+                         "idle")
+
+    def test_other_repo_unit_not_moved(self):
+        a = unit("a", total=2, done=0, repo="x/y")
+        step = decide(mkws([a]))
+        self.assertEqual(step.kind, "idle")
+        self.assertEqual(step.other_repo, ["a"])
+
+    def test_idle_when_nothing(self):
+        self.assertEqual(decide(mkws()).kind, "idle")
+
+
+if __name__ == "__main__":
+    unittest.main()
