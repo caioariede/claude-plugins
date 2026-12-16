@@ -452,6 +452,7 @@
       <li class="toc-sub"><a href="#install-marketplace">Claude Code marketplace</a></li>
       <li><a href="#commands">The workflow commands</a></li>
       <li><a href="#focus">Focus, backlog &amp; follow-ups</a></li>
+      <li><a href="#automode">Automode: run it unattended</a></li>
       <li><a href="#flavors">Flavors</a></li>
       <li class="toc-sub"><a href="#customizing">Customizing</a></li>
       <li class="toc-sub"><a href="#flavor-hooks">Flavor hooks</a></li>
@@ -501,6 +502,7 @@
   </span>
 </div>
 <p class="flow-aside"><code>ws-board</code> — glance at status anytime, from any session; read-only. Spikes appear inline with a <code>[spike]</code> tag on the same kanban columns.</p>
+<p class="flow-aside"><b>Want the loop run for you?</b> <code>ws-automode</code> drives <code>ws-start</code> / <code>ws-resume</code> / <code>ws-next</code> unattended until nothing can move. See <a href="#automode">Automode</a>.</p>
 <p class="flow-aside"><b>Research before build?</b> Run <code>ws-spike</code> when an audit or investigation must finish (and amend the design spec) before a unit starts — then <code>ws-block</code> the unit on the spike if needed.</p>
 <p class="flow-aside"><b>You never decide the whole split up front.</b> <code>ws-init</code> creates an empty container — it never reads the design to invent units. Start the next unit with <code>ws-start</code> whenever you know what it is, and when you don't, <code>ws-next</code> proposes one: it reads the design (and any accumulated follow-ups) once nothing else can move, and you pick. Recording a deliberate deviation from the design is <code>ws-backlog --plan</code>.</p>
 </div></section>
@@ -693,6 +695,54 @@ $ /ws-config set worktree-management wmx</pre>
 
 <aside class="note note-tip"><b>When to use which.</b> Name the milestone with <code>ws-focus add</code>. Reserve a future unit's dependencies with <code>ws-backlog --plan</code>. Capture a specific bug or polish item with <code>ws-backlog --defer</code> or <code>--here</code>.</aside>
 </section>
+<section id="automode"><h2>Automode: run it unattended</h2>
+<p class="lead">Run <code>/ws-automode</code> any time after <code>ws-init</code> and it works the workstream on its own: it advances every unit through plan, execute, review and ship, starts new units, stacks them when they depend on unmerged work, and stops only when nothing can move.</p>
+<pre class="cmd-ex">$ /ws-automode
+$ /ws-automode task-templates --plan-model opus --exec-model sonnet
+$ /ws-automode --max-new-units 3 "execute plans with the go skill"</pre>
+<h3>What each pass does</h3>
+<p>Every pass asks <code>auto_next.py</code> for one step, acts on it, and asks again. The first match wins:</p>
+<div class="flow-wrap">
+<div class="flow">
+  <span class="flow-step">restack</span>
+  <span class="flow-arrow">→</span>
+  <span class="flow-step">finish</span>
+  <span class="flow-arrow">→</span>
+  <span class="flow-step">resume</span>
+  <span class="flow-arrow">→</span>
+  <span class="flow-step">start planned</span>
+  <span class="flow-arrow">→</span>
+  <span class="flow-step">propose</span>
+  <span class="flow-arrow">→</span>
+  <span class="flow-step flow-plain">idle: report</span>
+</div>
+</div>
+<ul>
+<li><b>restack</b> - a unit whose open PR's base moved is rebased first, since everything stacked on it depends on that.</li>
+<li><b>finish</b> - a code-complete unit automode owns that still has a review pending or has not shipped yet. This is also how an interrupted run picks up where it stopped.</li>
+<li><b>resume</b> - an in-flight unit, in <code>ws-next</code>'s rank order.</li>
+<li><b>start planned</b> - a <code>## Planned units</code> line whose needs are all met.</li>
+<li><b>propose</b> - a new unit, from the same lanes <code>ws-next</code> offers (blocking follow-ups, active focus, design spec, unit follow-ups, workstream follow-ups), chosen without a picker.</li>
+</ul>
+<p><b>Stacking.</b> A new unit that depends on unmerged work in one chain stacks on that chain's tip; with no such dependency it branches off the default branch. A unit that would need two separate chains is held back until one merges.</p>
+<h3>Models and instructions</h3>
+<p>Plan and execute run in subagents. <code>--plan-model</code> and <code>--exec-model</code> are free text passed straight to them; leave them out to use the session's model. Anything else you type is passed to every phase, for example to name the skill that executes plans. How a unit ships, draft PR, ready PR or only a push, belongs to the flavor's <code>ship</code> op or to those instructions; automode has no opinion on it and never merges.</p>
+<h3>It never asks</h3>
+<p>Nothing in an automode run can ask you a question, and automode never answers one on a skill's behalf. A step that would ask takes its own default. A step that cannot finish without an answer <b>parks</b> its unit, and the run carries on with everything that does not depend on it.</p>
+<p>A unit is parked on a restack conflict (the rebase is aborted first), a broken baseline, verification still failing after two fix attempts, a step that changes nothing, a subagent that needs an answer, a second prewalk replan, or a critic still <code>NOT READY</code> after two reviews. Units stacked on or needing a parked unit wait too. Blocked units are never parked: they move again once their blocker is code-complete.</p>
+<h3>Critic under automode</h3>
+<p>Blocking findings inside the unit's charter become <code>F&lt;n&gt;</code> follow-ups and the unit goes back to work; findings outside it become <code>WF&lt;n&gt;</code> follow-ups for later units. Minor notes stay in <code>critic.md</code> and show up in the report. A unit whose latest verdict is <code>NOT READY</code> is never shipped.</p>
+<h3>State lives in the store</h3>
+<p>The run keeps nothing in the conversation. It marks the units it owns in <code>log.md</code>:</p>
+<pre class="diagram">- &lt;ts&gt;  decision  automode=on
+- &lt;ts&gt;  decision  automode=shipped
+- &lt;ts&gt;  note  automode parked: &lt;reason&gt;</pre>
+<p>Parked units and the <code>--max-new-units</code> count (default 8) are read relative to the run's start time, so a later <code>/ws-automode</code> retries parked units and gets a fresh cap. Units you finish by hand never carry <code>automode=on</code>, so automode never ships them.</p>
+<h3>The report</h3>
+<p>When nothing can move, the run lists what shipped (with base and PR link), what is parked and why, what is blocked, what is waiting on a merge, and what was not started: held-back candidates, units in another repo, or scope left over by the cap.</p>
+<aside class="note note-warn"><b>Gotcha.</b> One run per workstream at a time: the store has no lock. Automode acts only on units in the repo you run it from. Linters, git hooks and commit signing are never bypassed, so a signing key that needs a touch will park units at their first commit in an unattended run.</aside>
+</section>
+
 <section id="flavors"><h2>Flavors</h2>
 <p class="lead">External tools are pluggable. The skills never hardwire a worktree tool, a planning methodology, or a forge — each is a <b>flavor</b> you choose, so the same <code>ws-*</code> commands drive whatever you've configured.</p>
 <p>A <b>group</b> is a fixed behavior category the skills define; a <b>flavor</b> is one implementation of it; an <b>operation</b> is a named slot a flavor fills with a one-line instruction (a shell command, or a skill to invoke). Exactly one flavor per group is active, globally. Swapping a flavor changes only mechanism — the ws bookkeeping (progress, log, ledger, PR-ready) is intrinsic and never moves.</p>
