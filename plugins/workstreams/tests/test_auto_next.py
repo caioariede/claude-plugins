@@ -279,6 +279,8 @@ class TestRender(unittest.TestCase):
         self.assertIn("Bases:", lines)
         self.assertIn("- a  branch=a", lines)
         self.assertIn("- b  branch=b  stacked-on=a", lines)
+        last = lines.index("- b  branch=b  stacked-on=a")
+        self.assertEqual(lines[last + 1], "Workstream: 2026-01-01-demo")
         self.assertNotIn("- m  branch=m", lines)
         self.assertNotIn("- w  branch=w", lines)
         self.assertNotIn("- x  branch=x", lines)

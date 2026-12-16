@@ -58,7 +58,7 @@ Act on the first line, then print `[automode] <unit>: <phase> -> <result>`:
 | `propose` | Propose a unit (below). None startable: end the run. |
 | `idle` | End the run. |
 
-**No-progress guard.** Around every `move`, record `phase.py <unit>`'s token, the count of `- [x]` lines in the unit's `progress.md`, and the line count of its `log.md`. All three unchanged after: park the unit (`no progress`). The same check runs after every step inside a unit (each Auto policy action); unchanged after a step parks the unit (`no progress`).
+**No-progress guard.** Progress state = `phase.py <unit>`'s token, the count of `- [x]` lines in the unit's `progress.md`, the line count of its `log.md`, the worktree state (`git -C <worktree> rev-parse HEAD` plus `git -C <worktree> status --porcelain`), and the plan file's content hash (`shasum -a 256 <plan-path>`, when a `plan` line exists). Record it around every `move` and after every step inside a unit (each Auto policy action). All of it unchanged after: park the unit (`no progress`). A move that ends at the blocked-awareness guard (unmet needs) is exempt: the unit is left, not parked.
 
 All state lives in the store. After a compaction or interruption, re-derive `<ws-id>` and keep the original `<since>` if known; a new `<since>` only restarts the per-run counters.
 
