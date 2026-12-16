@@ -62,6 +62,17 @@ class TestMark(unittest.TestCase):
         self.assertTrue(after[-1].endswith(
             "note  automode parked: verify failed: - test_x - boom"))
 
+    def test_critic_round_appends_every_time(self):
+        self.assertEqual(
+            self.run_mark(f"{WS}:a", "critic-round").returncode, 0)
+        self.run_mark(f"{WS}:a", "critic-round")
+        last = self.log.read_text().splitlines()[-1]
+        self.assertRegex(
+            last, r"^- \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ  note  "
+                  r"automode critic round: stored critic.md$")
+        self.assertEqual(
+            self.log.read_text().count("automode critic round"), 2)
+
     def test_parked_needs_reason(self):
         r = self.run_mark(f"{WS}:a", "parked")
         self.assertEqual(r.returncode, 2)

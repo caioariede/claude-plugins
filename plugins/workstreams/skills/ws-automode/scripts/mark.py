@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """ws-automode - append an automode marker to a unit's log.md.
 
-Usage: mark.py <unit-id> on|shipped|parked <reason...>
+Usage: mark.py <unit-id> on|shipped|critic-round|parked <reason...>
 
 `on` and `shipped` are decisions written at most once per unit;
-`parked` is a note appended on every call, because auto_next.py
-reads only parked notes at or after the run's --since.
+`parked` and `critic-round` are notes appended on every call,
+because readers count only notes at or after the run's --since.
 Exit 2 with a machine-readable first stderr token on bad input.
 """
 
@@ -21,6 +21,7 @@ import ws_store as S   # noqa: E402
 import ws_cli as C     # noqa: E402
 
 _DECISIONS = {"on": "automode=on", "shipped": "automode=shipped"}
+CRITIC_ROUND = "automode critic round: stored critic.md"
 
 
 class BadArgs(Exception):
@@ -60,6 +61,12 @@ def mark(store: Path, unit_id: str, what: str, reason: str = "") -> str:
         S._append_log_line(log_path, "note", payload)
         return f"marked {slug} {payload}"
 
+    # A stored critic.md re-read as a round writes no
+    # critic=done line; this note keeps the round countable.
+    if what == "critic-round":
+        S._append_log_line(log_path, "note", CRITIC_ROUND)
+        return f"marked {slug} {CRITIC_ROUND}"
+
     if what not in _DECISIONS:
         raise BadArgs(f"BAD_ARGS unknown marker {what!r}")
     payload = _DECISIONS[what]
@@ -74,8 +81,9 @@ def mark(store: Path, unit_id: str, what: str, reason: str = "") -> str:
 
 def main(argv: List[str]) -> int:
     if len(argv) < 2:
-        print("BAD_ARGS usage: mark.py <unit-id> on|shipped|parked "
-              "<reason...>", file=sys.stderr)
+        print("BAD_ARGS usage: mark.py <unit-id> "
+              "on|shipped|critic-round|parked <reason...>",
+              file=sys.stderr)
         return 2
     try:
         print(mark(_store(), argv[0], argv[1], " ".join(argv[2:])))
