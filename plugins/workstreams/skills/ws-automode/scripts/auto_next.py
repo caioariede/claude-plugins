@@ -230,8 +230,15 @@ def decide(ws: S.Workstream, *, since: datetime, repo: str,
         if _planned_startable(p, ws, by_slug, skipped):
             return dataclasses.replace(
                 step, kind="start", unit=p.slug, what=p.what)
-    if d.proposable or d.design or d.active_focus:
-        return dataclasses.replace(step, kind="propose")
+    # Material comes from the store, not the engine decision: a
+    # triage-dropped decision carries none.
+    proposable, covered, design = S._proposal_material(ws, by_slug)
+    if S._has_proposal_source(ws, proposable):
+        material = dataclasses.replace(
+            d, proposable=proposable, covered=covered, design=design,
+            active_focus=ws.active_focus, focus_queue=ws.focus_queued)
+        return dataclasses.replace(step, kind="propose",
+                                   decision=material)
     return step
 
 

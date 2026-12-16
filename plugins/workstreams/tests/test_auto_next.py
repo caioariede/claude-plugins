@@ -236,6 +236,17 @@ class TestDecide(unittest.TestCase):
     def test_idle_when_nothing(self):
         self.assertEqual(decide(mkws()).kind, "idle")
 
+    def test_propose_past_dropped_blocker(self):
+        d = unit("d", total=2, done=0)
+        d.dropped = True
+        b = unit("b", total=2, done=0)
+        b.needs = [S.Need("N1", "d")]
+        ws = mkws([d, b], design="~/specs/x-design.md")
+        step = decide(ws, phases={"b": "loop"})
+        self.assertEqual(step.kind, "propose")
+        self.assertIn("Design: ~/specs/x-design.md",
+                      A.render(step).splitlines())
+
 
 import os  # noqa: E402
 import subprocess  # noqa: E402

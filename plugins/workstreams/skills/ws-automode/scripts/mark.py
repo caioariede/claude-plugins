@@ -50,8 +50,10 @@ def mark(store: Path, unit_id: str, what: str, reason: str = "") -> str:
         raise BadArgs(f"BAD_ARGS no unit {slug!r} in {ws_id}")
     log_path = store / ws_id / "units" / slug / "log.md"
 
-    # Parked notes repeat; each run reads only its own
+    # Parked notes repeat; auto_next.py reads only those at or
+    # after --since. Whitespace collapses so the note is one line.
     if what == "parked":
+        reason = " ".join(reason.split())
         if not reason:
             raise BadArgs("BAD_ARGS parked needs a reason")
         payload = f"automode parked: {reason}"

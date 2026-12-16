@@ -52,6 +52,16 @@ class TestMark(unittest.TestCase):
         self.assertEqual(
             text.count("note  automode parked: restack conflict"), 2)
 
+    def test_parked_multiline_reason_is_one_line(self):
+        before = self.log.read_text().splitlines()
+        r = self.run_mark(f"{WS}:a", "parked",
+                          "verify failed:\n- test_x\n  - boom")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        after = self.log.read_text().splitlines()
+        self.assertEqual(len(after), len(before) + 1)
+        self.assertTrue(after[-1].endswith(
+            "note  automode parked: verify failed: - test_x - boom"))
+
     def test_parked_needs_reason(self):
         r = self.run_mark(f"{WS}:a", "parked")
         self.assertEqual(r.returncode, 2)
