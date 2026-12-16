@@ -251,10 +251,17 @@ class TestRender(unittest.TestCase):
         out = A.render(decide(mkws([a]), phases={"a": "loop"}))
         self.assertEqual(out.splitlines()[0], "move a resume")
 
+    def test_workstream_line_follows_step_line(self):
+        a = unit("a", total=2, done=0)
+        lines = A.render(
+            decide(mkws([a]), phases={"a": "loop"})).splitlines()
+        self.assertEqual(lines[1], "Workstream: 2026-01-01-demo")
+
     def test_start_lines(self):
         p = S.PlannedUnit(slug="p", base="main", what="do p")
         lines = A.render(decide(mkws(planned=[p]))).splitlines()
-        self.assertEqual(lines[:2], ["start p", "What: do p"])
+        self.assertEqual(lines[:3], ["start p", "What: do p",
+                                     "Workstream: 2026-01-01-demo"])
 
     def test_propose_blocks_and_bases(self):
         a = unit("a", total=1, done=1, pr_obj=pr(1, base="main"),
@@ -322,7 +329,11 @@ class TestCli(unittest.TestCase):
             r = self._run(store, "2026-01-01-one", "--since", AFTER,
                           "--repo", "o/r")
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(r.stdout.splitlines()[0], "propose")
+            lines = r.stdout.splitlines()
+            self.assertEqual(lines[0], "propose")
+            i = lines.index("Bases:")
+            self.assertEqual(lines[i + 1],
+                             "Workstream: 2026-01-01-one")
 
 
 if __name__ == "__main__":

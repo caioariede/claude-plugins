@@ -20,7 +20,7 @@ compatibility: requires python3 and the active forge CLI (gh by default) on PATH
 - `--max-new-units N` - units this run may start. Default 8.
 - `"<custom instructions>"` - the remaining free text. Passed verbatim to every phase subagent and applied at ship. May name a skill or command to use in place of a flavor op; it runs inside that phase's subagent. Never overrides store bookkeeping, the safety rules, or the non-interactive contract.
 
-`<this-skill-dir>`, `<resume-dir>` = the `ws-resume` skill dir, `<store>` per SPEC §Store layout.
+Placeholders: `<this-skill-dir>` = this ws-automode skill's dir; `<resume-dir>` = the `ws-resume` skill's dir; `<ws-config-dir>` = the `ws-config` skill's dir; `<worktree>` = the unit's worktree path, located in prepare; `<store>` per SPEC §Store layout.
 
 ## Non-interactive contract
 
@@ -36,8 +36,8 @@ Nothing in this run asks a question, and nothing is answered on a skill's behalf
 Before any store write:
 
 1. `date -u +%Y-%m-%dT%H:%M:%SZ` -> `<since>`; `gh repo view --json nameWithOwner -q .nameWithOwner` (in the cwd repo) -> `<repo>`.
-2. `python3 <this-skill-dir>/scripts/auto_next.py [ws-id] --since <since> --repo <repo>`. Exit 2: relay stderr and stop (`MANY_WORKSTREAMS`, `AMBIGUOUS`, `NO_MATCH`, `NO_STORE`, `BAD_ARGS`). Note the resolved `<ws-id>` for later calls.
-3. `ws-config show`. Any `required:` line: relay it and stop.
+2. `python3 <this-skill-dir>/scripts/auto_next.py [ws-id] --since <since> --repo <repo>`. Exit 2: relay stderr and stop (`MANY_WORKSTREAMS`, `AMBIGUOUS`, `NO_MATCH`, `NO_STORE`, `BAD_ARGS`). Take `<ws-id>` from the `Workstream:` line of the output, for later calls.
+3. `python3 <ws-config-dir>/scripts/config.py show` (not the interactive `ws-config` skill). Act only on `required:` lines: relay any and stop.
 
 ## Loop
 
@@ -54,11 +54,11 @@ Act on the first line, then print `[automode] <unit>: <phase> -> <result>`:
 | `move <unit> restack` | `ws-restack <unit>`. Conflict: `git -C <worktree> rebase --abort`, then park. |
 | `move <unit> resume` | Advance the unit (Auto policy). |
 | `move <unit> finish` | Advance the unit (Auto policy) from its pending phase, then Ship. |
-| `start <slug>` | `ws-start <ws-id> "<What: text>" --slug <slug>`. No `hook-ws-start-after`, no window. |
+| `start <slug>` | `ws-start <ws-id> "<What: text>" --slug <slug>`. No `hook-ws-start-after`, no window. If `ws-start` fails or would ask (e.g. existing slug): end the run and report it. |
 | `propose` | Propose a unit (below). None startable: end the run. |
 | `idle` | End the run. |
 
-**No-progress guard.** Around every `move`, record `phase.py <unit>`'s token, the count of `- [x]` lines in the unit's `progress.md`, and the line count of its `log.md`. All three unchanged after: park the unit (`no progress`).
+**No-progress guard.** Around every `move`, record `phase.py <unit>`'s token, the count of `- [x]` lines in the unit's `progress.md`, and the line count of its `log.md`. All three unchanged after: park the unit (`no progress`). The same check runs after every step inside a unit (each Auto policy action); unchanged after a step parks the unit (`no progress`).
 
 All state lives in the store. After a compaction or interruption, re-derive `<ws-id>` and keep the original `<since>` if known; a new `<since>` only restarts the per-run counters.
 
@@ -75,7 +75,7 @@ Material: the `Proposable:`, `Covered:`, `Design:`, `ActiveFocus:`, `FocusQueue:
 
 ## Auto policy
 
-Per unit, follow `ws-resume` steps 1-4 unchanged (resolve, prepare, blocked-awareness guard, `phase.py <unit> --emit-gate` without `--headless`). Then:
+Per unit, follow `ws-resume` steps 1-4 unchanged (resolve, prepare, blocked-awareness guard, `phase.py <unit> --emit-gate` without `--headless`). Unmet needs at the blocked-awareness guard: leave the unit and return to the loop, without parking and without the override confirmation. Then:
 
 - First time: `python3 <this-skill-dir>/scripts/mark.py <ws-id>:<slug> on`.
 - **Prepare additions:** uncommitted changes in the worktree are in-progress work; hand them to the execute subagent, never stash, reset or discard. Verification failing before automode changed anything in the unit (no task checked since `on`, clean worktree): park (`broken baseline`).
@@ -87,10 +87,10 @@ Re-run `phase.py <unit> --emit-gate` after each step until `done` or park. Gates
 | `plan` | Plan subagent (`--plan-model`): run the flavor `plan` op through plan save, stop before any execution handoff. Then append `plan <absolute-path>` to `log.md` when absent (SPEC §Plan path). |
 | `prewalk-config` | Park (`prewalk config missing`); preflight should have caught it. |
 | `prewalk` | Run `ws-prewalk` for the unit; skip its closing model-switch stop. On `replan recommended`: if no earlier `note prewalk: replan recommended` line since `<since>`, the plan subagent revises the plan with the stated reason; else park (`replan twice`). |
-| `plan-pause` | `python3 <resume-dir>/scripts/confirm_plan.py <slug> --kind unit --reason automode --context spec-driven-development=inline`. |
+| `plan-pause` | `python3 <resume-dir>/scripts/confirm_plan.py <slug> --kind unit --reason automode --context spec-driven-development=inline`. Any `refused ...` output: park the unit with that text. |
 | `loop` | Execute subagent (`--exec-model`): work every unchecked task and follow-up under SPEC §File formats (External executors). |
 | `critic` | Run `ws-critic` for the unit, then Critic findings. |
-| `blocked` | Leave the unit; return to the loop. Not parked. |
+| `blocked` | Leave the unit; return to the loop. Not parked, no override confirmation. |
 | `done` | Ship gate, then Ship when `automode=shipped` is absent. Return to the loop. `chain_ws_next` does not run. |
 
 ## Subagent brief
@@ -113,9 +113,9 @@ From `units/<slug>/critic.md`:
 - Blocking findings outside the charter: `ws-backlog "<finding>" --defer --to <ws-id>:<slug>`.
 - Minor notes: leave in `critic.md`; list in the report.
 
-Rounds = `critic=done` decision lines since `<since>`. After the second, a `verdict=NOT_READY` parks the unit (`critic not ready`).
+Rounds = `critic=done` decision lines since `<since>`. After the second, a `verdict=NOT_READY` parks the unit (`critic not ready`). A `verdict=NOT_READY` with no finding inside the charter parks the unit at once (`critic not ready`): nothing would return it to `loop`.
 
-**Ship gate.** Never ship a unit whose latest `critic=done` line says `verdict=NOT_READY`. On a re-run the critic phase may read as done for the unchanged digest: treat the stored `critic.md` as a new round (file findings while rounds remain, else park).
+**Ship gate.** Never ship a unit whose latest `critic=done` line says `verdict=NOT_READY`. On a re-run the critic phase may read as done for the unchanged digest. Only when the latest `critic=done` line is older than `<since>`, treat the stored `critic.md` as a new round (file findings while rounds remain, else park; a NOT_READY with no in-charter finding parks at once). A NOT_READY line at or after `<since>` is never re-read as a new round.
 
 ## Ship
 
@@ -128,7 +128,7 @@ For a code-complete unit with no pending phase, no `automode=shipped`, passing t
 
 ## Parking
 
-`python3 <this-skill-dir>/scripts/mark.py <ws-id>:<slug> parked <reason>`. `auto_next.py` then skips the unit and everything stacked on or needing it for this run. A later `/ws-automode` retries it.
+`python3 <this-skill-dir>/scripts/mark.py <ws-id>:<slug> parked <reason>`. Reasons: restack conflict, `broken baseline`, `verification failing`, `no progress`, `replan twice`, `prewalk config missing`, `critic not ready`, the text of a `refused ...` output from `confirm_plan.py`, a subagent's `needs-answer` or failure text. `auto_next.py` then skips the unit and everything stacked on or needing it for this run. A later `/ws-automode` retries it.
 
 ## Safety rules
 
@@ -143,7 +143,8 @@ When the run ends, from the last `auto_next.py` output plus the run's own record
 - blocked: slug, needs, including dropped/removed blockers (`Blocked:`); never `ws-block clear` them;
 - waiting: `Waiting:`;
 - not started: held-back candidates, `OtherRepo:` units, and `Cap: reached` with what was still proposable;
-- minor critic notes per unit.
+- minor critic notes per unit;
+- an empty workstream (ended at once: no planned units, no design, no focus, no follow-ups): say to add a design or run `ws-start`.
 
 ## Chain
 

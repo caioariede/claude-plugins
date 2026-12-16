@@ -53,6 +53,7 @@ class AutoStep:
     waiting: List[str] = field(default_factory=list)
     bases: List[Base] = field(default_factory=list)
     cap_reached: bool = False
+    ws_id: str = ""                   # resolved workstream id
 
 
 def parse_ts(ts: str) -> Optional[datetime]:
@@ -200,7 +201,8 @@ def decide(ws: S.Workstream, *, since: datetime, repo: str,
         other_repo=[u.slug for u in live if not _in_repo(u, repo)],
         waiting=_waiting(live, repo),
         bases=_bases(ws, repo, skipped),
-        cap_reached=len(started_since(ws, since)) >= max_new)
+        cap_reached=len(started_since(ws, since)) >= max_new,
+        ws_id=ws.ws_id)
     moves = [m for m in d.moves if m.unit in eligible]
 
     # Restack unblocks everything stacked above it
@@ -251,6 +253,9 @@ def render(step: AutoStep) -> str:
         lines += [f"start {step.unit}", f"What: {step.what}"]
     else:
         lines.append(step.kind)
+    ws_line = [f"Workstream: {step.ws_id}"] if step.ws_id else []
+    if step.kind != "propose":
+        lines += ws_line
 
     # Proposal material and stack bases
     if step.kind == "propose" and step.decision is not None:
@@ -261,6 +266,8 @@ def render(step: AutoStep) -> str:
         for b in step.bases:
             tail = f"  stacked-on={b.stacked_on}" if b.stacked_on else ""
             lines.append(f"- {b.slug}  branch={b.branch}{tail}")
+    if step.kind == "propose":
+        lines += ws_line
 
     # Trailer for the final report
     if step.parked:
