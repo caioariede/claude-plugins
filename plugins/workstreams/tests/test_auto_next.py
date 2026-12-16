@@ -237,5 +237,93 @@ class TestDecide(unittest.TestCase):
         self.assertEqual(decide(mkws()).kind, "idle")
 
 
+import os  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+from test_ws_board import write_ws  # noqa: E402
+
+SCRIPT = ROOT / "skills" / "ws-automode" / "scripts" / "auto_next.py"
+
+
+class TestRender(unittest.TestCase):
+    def test_move_line(self):
+        a = unit("a", total=2, done=0)
+        out = A.render(decide(mkws([a]), phases={"a": "loop"}))
+        self.assertEqual(out.splitlines()[0], "move a resume")
+
+    def test_start_lines(self):
+        p = S.PlannedUnit(slug="p", base="main", what="do p")
+        lines = A.render(decide(mkws(planned=[p]))).splitlines()
+        self.assertEqual(lines[:2], ["start p", "What: do p"])
+
+    def test_propose_blocks_and_bases(self):
+        a = unit("a", total=1, done=1, pr_obj=pr(1, base="main"),
+                 log=[on(), shipped()])
+        b = unit("b", total=1, done=1, pr_obj=pr(2, base="a"), base="a",
+                 log=[on(), shipped()])
+        m = unit("m", total=1, done=1, pr_obj=pr(3, "MERGED"))
+        w = unit("w", total=2, done=0, log=[parked()])
+        x = unit("x", total=1, done=1, repo="x/y")
+        ws = mkws([a, b, m, w, x], design="~/specs/x-design.md")
+        out = A.render(decide(ws))
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "propose")
+        self.assertIn("Design: ~/specs/x-design.md", lines)
+        self.assertIn("Bases:", lines)
+        self.assertIn("- a  branch=a", lines)
+        self.assertIn("- b  branch=b  stacked-on=a", lines)
+        self.assertNotIn("- m  branch=m", lines)
+        self.assertNotIn("- w  branch=w", lines)
+        self.assertNotIn("- x  branch=x", lines)
+        self.assertIn("Parked:", lines)
+        self.assertIn("- w - restack conflict", lines)
+        self.assertIn("- a  pr=#1", lines)
+        self.assertIn("OtherRepo:", lines)
+
+    def test_bases_exclude_building(self):
+        a = unit("a", total=2, done=1)
+        ws = mkws([a], design="~/specs/x-design.md")
+        self.assertEqual(decide(ws, phases={"a": "loop"}).bases, [])
+
+    def test_cap_line(self):
+        new = unit("n", total=1, done=1,
+                   log=[(AFTER, "created", "base=main")])
+        out = A.render(decide(mkws([new]), max_new=1))
+        self.assertIn("Cap: reached", out.splitlines())
+
+
+class TestCli(unittest.TestCase):
+    def _run(self, store, *args):
+        env = dict(os.environ, WS_STORE=str(store))
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args], env=env,
+            cwd=str(store), capture_output=True, text=True)
+
+    def test_many_workstreams_exit_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            write_ws(store, "2026-01-01-one")
+            write_ws(store, "2026-01-01-two")
+            r = self._run(store, "--since", AFTER, "--repo", "o/r")
+            self.assertEqual(r.returncode, 2)
+            self.assertTrue(r.stderr.startswith("MANY_WORKSTREAMS"))
+
+    def test_bad_since_exit_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self._run(Path(tmp), "--since", "nope", "--repo", "o/r")
+            self.assertEqual(r.returncode, 2)
+            self.assertTrue(r.stderr.startswith("BAD_ARGS"))
+
+    def test_propose_from_store(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            write_ws(store, "2026-01-01-one", workstream_md=(
+                "---\nname: one\ndesign: ~/specs/x-design.md\n---\n"))
+            r = self._run(store, "2026-01-01-one", "--since", AFTER,
+                          "--repo", "o/r")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines()[0], "propose")
+
+
 if __name__ == "__main__":
     unittest.main()

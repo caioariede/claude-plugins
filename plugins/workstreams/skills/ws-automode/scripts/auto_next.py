@@ -231,3 +231,96 @@ def decide(ws: S.Workstream, *, since: datetime, repo: str,
     if d.proposable or d.design or d.active_focus:
         return dataclasses.replace(step, kind="propose")
     return step
+
+
+def _proposal_blocks(d: S.Decision) -> str:
+    import next as N
+    # Only the proposal material; moves and headline stay out
+    blocks = dataclasses.replace(
+        d, command=None, unit=None, branch=None, moves=[],
+        blocked=[], waiting=[], open_items=[], headline="",
+        stackable=None)
+    return N.render_decision(blocks)
+
+
+def render(step: AutoStep) -> str:
+    lines: List[str] = []
+    if step.kind == "move":
+        lines.append(f"move {step.unit} {step.rule}")
+    elif step.kind == "start":
+        lines += [f"start {step.unit}", f"What: {step.what}"]
+    else:
+        lines.append(step.kind)
+
+    # Proposal material and stack bases
+    if step.kind == "propose" and step.decision is not None:
+        blocks = _proposal_blocks(step.decision)
+        if blocks:
+            lines.append(blocks)
+        lines.append("Bases:")
+        for b in step.bases:
+            tail = f"  stacked-on={b.stacked_on}" if b.stacked_on else ""
+            lines.append(f"- {b.slug}  branch={b.branch}{tail}")
+
+    # Trailer for the final report
+    if step.parked:
+        lines.append("Parked:")
+        lines += [f"- {slug} - {why}" for slug, why in step.parked]
+    blocked = step.decision.blocked if step.decision else []
+    if blocked:
+        lines.append("Blocked:")
+        lines += [f"- {b}" for b in blocked]
+    if step.waiting:
+        lines.append("Waiting:")
+        lines += [f"- {w}" for w in step.waiting]
+    if step.other_repo:
+        lines.append("OtherRepo:")
+        lines += [f"- {s}" for s in step.other_repo]
+    if step.cap_reached:
+        lines.append("Cap: reached")
+    return "\n".join(lines)
+
+
+def _store() -> Path:
+    import os
+    env = os.environ.get("WS_STORE")
+    return Path(env) if env else S.store_root()
+
+
+def main(argv: List[str]) -> int:
+    import argparse
+    import ws_cli as C
+    import phase as P
+
+    ap = argparse.ArgumentParser(prog="auto_next.py")
+    ap.add_argument("ws_id", nargs="?", default="")
+    ap.add_argument("--since", required=True)
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--max-new-units", type=int, default=8)
+    ns = ap.parse_args(argv)
+
+    since = parse_ts(ns.since)
+    if since is None:
+        print(f"BAD_ARGS --since {ns.since!r} is not a UTC timestamp",
+              file=sys.stderr)
+        return 2
+
+    store = _store()
+    try:
+        ws_id, _slug = C.resolve_args(store,
+                                      [ns.ws_id] if ns.ws_id else [])
+    except C.Pick as pick:
+        print(str(pick), file=sys.stderr)
+        return 2
+
+    ws = S.load_workstream(store / ws_id)
+    S.apply_pr_state(ws, C.gather_pr_state(ws, store))
+    step = decide(ws, since=since, repo=ns.repo,
+                  max_new=ns.max_new_units,
+                  phase_for=P.phase_for_unit(store, ws))
+    print(render(step))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
