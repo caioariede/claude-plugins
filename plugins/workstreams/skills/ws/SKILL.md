@@ -2,7 +2,7 @@
 name: ws
 description: The shared contract (SPEC) for all ws-* workstream skills — store layout, file formats, IDs, status derivation, restack, and flavors. REQUIRED reading before any ws-* skill acts; every ws-* skill loads this first. Also use when asked how workstreams work, where workstream state lives, or when debugging the workstream store.
 metadata:
-  version: "0.31.0"
+  version: "0.32.0"
   author: Caio Ariede
 ---
 
@@ -363,6 +363,11 @@ The offer is a work-starting command only from the skill that just
 provisioned the unit (`ws-start`) or the router that picked one
 (`ws-next`).
 
+**Automode:** `ws-automode` is the one sanctioned caller that
+runs work-starting commands without an offer. Inside its run, no
+opt-in or opt-out offer is shown, no hook prompt fires, and gate
+hard stops do not end the run; it parks a unit instead of asking.
+
 ## Worktree = code only
 Never write store files into a worktree. Find a unit's worktree via the ledger branch, using the active `worktree-management` flavor's `locate` (§Flavors). Drop and recreate worktrees freely — progress survives in the store.
 
@@ -397,7 +402,7 @@ Reserved flavor keys: `extends`, `prewalk`, `cheap-model-handoff`, `cheap-model-
 `overrides-file` set but unreadable → warn, skip that layer. `gh` is the assumed baseline — there is no git-only forge; a non-GitHub user adds a custom forge flavor via the overrides file. Configure with `/ws-config`.
 
 ## Flavor hooks
-Optional `hook-<skill>-<event>` operations (e.g. `hook-ws-start-after`); each skill documents the events it fires. `ws-resume`: `unplanned-before` / `unplanned-after` around the plan op, `prewalk` when `prewalk = on`, `loop-before` once on in-progress units — headless fallback when hooks skip (see ws-resume). At an event, and **only in an interactive session** (never a subagent/headless run), the skill fires that hook from every **active** flavor — across all groups, in group order (`worktree-management`, `spec-driven-development`, `forge`) — that defines it. `<hook>.prompt` (a question; its presence makes the hook interactive) · `<hook>.choices.<name>` (an option's instruction; empty = skip) · `<hook>.choices.<name>.desc` (its picker description — label is `<name>`). **Modes:** no `.prompt` → run the base instruction unconditionally · `.prompt` without `.choices` → binary (Yes runs the base instruction, No skips) · `.prompt` with `.choices` → present the 2–4 options and run the chosen one (base ignored; a choices-mode hook may omit the base key entirely). Choices display in merged-key order — a key a later layer overrides keeps its built-in position — and the first choice is the preselected, safe one. A dismissed prompt skips. Base and `.choices` values resolve as any instruction (§Flavors rule 4). An instruction naming a placeholder the firing skill has no value for — e.g. `<branch>` for a unit whose worktree does not exist yet — is **unfillable**: drop that choice, and drop the whole hook when the unfillable one is the base in a `.choices`-less mode or when fewer than two choices survive (falls back to the default offer, §Next-step chaining). `hook-`, `.prompt` and `.choices.` are reserved on operation keys, and an option `<name>` may not be `prompt`.
+Optional `hook-<skill>-<event>` operations (e.g. `hook-ws-start-after`); each skill documents the events it fires. `ws-resume`: `unplanned-before` / `unplanned-after` around the plan op, `prewalk` when `prewalk = on`, `loop-before` once on in-progress units — headless fallback when hooks skip (see ws-resume). At an event, and **only in an interactive session** (never a subagent, headless or `ws-automode` run), the skill fires that hook from every **active** flavor — across all groups, in group order (`worktree-management`, `spec-driven-development`, `forge`) — that defines it. `<hook>.prompt` (a question; its presence makes the hook interactive) · `<hook>.choices.<name>` (an option's instruction; empty = skip) · `<hook>.choices.<name>.desc` (its picker description — label is `<name>`). **Modes:** no `.prompt` → run the base instruction unconditionally · `.prompt` without `.choices` → binary (Yes runs the base instruction, No skips) · `.prompt` with `.choices` → present the 2–4 options and run the chosen one (base ignored; a choices-mode hook may omit the base key entirely). Choices display in merged-key order — a key a later layer overrides keeps its built-in position — and the first choice is the preselected, safe one. A dismissed prompt skips. Base and `.choices` values resolve as any instruction (§Flavors rule 4). An instruction naming a placeholder the firing skill has no value for — e.g. `<branch>` for a unit whose worktree does not exist yet — is **unfillable**: drop that choice, and drop the whole hook when the unfillable one is the base in a `.choices`-less mode or when fewer than two choices survive (falls back to the default offer, §Next-step chaining). `hook-`, `.prompt` and `.choices.` are reserved on operation keys, and an option `<name>` may not be `prompt`.
 
 The `review` group is evaluated after `forge` when active flavor hooks run. Its `hook-ws-resume-critic` hook invokes the post-complete review.
 
@@ -425,3 +430,9 @@ the `action` token:
 | `run_critic` | fire `hook-ws-resume-critic` (flavor names the skill) |
 
 When `stop: true`, hard stop after the action.
+
+Under `ws-automode`, gates are relayed as a line and resolved by
+its Auto policy: `await_plan_confirm` confirms with
+`--reason automode`, `run_prewalk` / `run_critic` run without
+their closing stop, and `chain_ws_next` returns to the automode
+loop.
